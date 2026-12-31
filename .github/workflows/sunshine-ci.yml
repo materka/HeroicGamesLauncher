@@ -139,6 +139,12 @@ jobs:
 
       - uses: ./.github/actions/install-deps
 
+      - name: Test fork branding
+        run: node --test .github/sunshine/brand-build.test.cjs
+
+      - name: Apply fork branding to this build only
+        run: node .github/sunshine/brand-build.cjs
+
       - name: Type check
         run: pnpm codecheck
 
@@ -201,4 +207,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "Heroic Sunshine fork (${SOURCE_SHA:0:12})" \
             --prerelease --latest=false \
-            --notes "Unofficial Linux x86_64 build of the feature/sunshine branch from $SOURCE_SHA. RPM is unsigned; verify SHA256SUMS.txt. The package uses Heroic's existing application identity."
+            --notes "Unofficial Linux x86_64 build of the feature/sunshine branch from $SOURCE_SHA. RPM is unsigned; verify SHA256SUMS.txt. The app version includes +sunshine. The package uses Heroic's existing application identity."
