@@ -1,0 +1,204 @@
+name: Sunshine fork - sync and Linux build
+
+on:
+  push:
+    branches:
+      - feature/sunshine
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sunshine-fork
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'materka/HeroicGamesLauncher' && github.ref == 'refs/heads/feature/sunshine'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      issues: write
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      tag: ${{ steps.source.outputs.tag }}
+      build: ${{ steps.source.outputs.build }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: Heroic-Games-Launcher/HeroicGamesLauncher
+      FEATURE: feature/sunshine
+    steps:
+      - name: Sync the clean main branch
+        if: github.event_name != 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          fork_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          upstream_sha=$(gh api "repos/$UPSTREAM/git/ref/heads/main" --jq '.object.sha')
+
+          if [[ "$fork_sha" != "$upstream_sha" ]]; then
+            # Refuse to overwrite or merge local-only changes into main.
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$fork_sha...$upstream_sha" --jq '.status')
+            if [[ "$status" != "ahead" ]]; then
+              echo "::error::Fork main has diverged from upstream; refusing to overwrite it."
+              exit 1
+            fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch=main
+          fi
+
+          current_fork=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          current_upstream=$(gh api "repos/$UPSTREAM/git/ref/heads/main" --jq '.object.sha')
+
+          if [[ "$current_fork" != "$current_upstream" ]]; then
+            echo "::error::main does not match upstream (or upstream advanced during sync). Retry after inspection."
+            exit 1
+          fi
+
+      - name: Merge upstream main into the Sunshine branch
+        if: github.event_name != 'push'
+        id: merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          feature_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$FEATURE" --jq '.object.sha')
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$feature_sha...$main_sha" --jq '.status')
+          case "$status" in
+            ahead|diverged)
+              gh api --method POST "repos/$GITHUB_REPOSITORY/merges" \
+                -f base="$FEATURE" -f head="$main_sha" \
+                -f commit_message="Merge upstream main into feature/sunshine"
+              ;;
+            identical|behind)
+              echo "Sunshine branch already contains main."
+              ;;
+            *)
+              echo "::error::Unexpected comparison status: $status"
+              exit 1
+              ;;
+          esac
+
+      - name: Report sync failure
+        if: failure() && github.event_name != 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="Sunshine upstream sync needs attention"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          echo "Upstream sync failed. Inspect $url" >> "$GITHUB_STEP_SUMMARY"
+          # Forks may have issues disabled. The failed run is always visible.
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.has_issues')" == "true" ]]; then
+            open_issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json title,number --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+            if [[ -z "$open_issue" ]]; then
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+                --body "Automatic sync stopped without force-pushing. Inspect $url, resolve the conflict or error, then rerun the workflow."
+            fi
+          fi
+
+      - name: Select exact source commit
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            sha="$GITHUB_SHA"
+          else
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$FEATURE" --jq '.object.sha')
+          fi
+          tag="sunshine-$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Already published $tag; skipping duplicate build." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-linux:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gnupg libarchive-tools libopenjp2-tools rpm
+
+      - uses: ./.github/actions/install-deps
+
+      - name: Type check
+        run: pnpm codecheck
+
+      - name: Run unit tests
+        run: pnpm test:ci
+
+      - name: Package Linux x86_64
+        run: pnpm dist:linux AppImage rpm --x64 --publish=never
+
+      - name: Collect named packages and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rpms=(dist/*.rpm)
+          images=(dist/*.AppImage)
+          if (( ${#rpms[@]} == 0 || ${#images[@]} == 0 )); then
+            echo "::error::Expected both RPM and AppImage packages."
+            exit 1
+          fi
+          mkdir -p release-assets
+          for file in "${rpms[@]}" "${images[@]}"; do
+            name=$(basename "$file")
+            cp "$file" "release-assets/Heroic-Sunshine-${name#Heroic-}"
+          done
+          cd release-assets
+          sha256sum ./*.rpm ./*.AppImage > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: heroic-sunshine-linux-x64
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [prepare, build-linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: heroic-sunshine-linux-x64
+          path: release-assets
+
+      - name: Publish unofficial pre-release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists."
+            exit 0
+          fi
+          gh release create "$TAG" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --title "Heroic Sunshine fork (${SOURCE_SHA:0:12})" \
+            --prerelease --latest=false \
+            --notes "Unofficial Linux x86_64 build of the feature/sunshine branch from $SOURCE_SHA. RPM is unsigned; verify SHA256SUMS.txt. The package uses Heroic's existing application identity."
