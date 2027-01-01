@@ -258,6 +258,7 @@ interface AsyncIPCFunctions {
   'wine.isValidVersion': (release: WineInstallation) => Promise<boolean>
   shortcutsExists: (appName: string, runner: Runner) => boolean
   'sunshine.manage': (request: SunshineRequest) => Promise<SunshineResult>
+  'sunshine.registration': (appName: string, runner: Runner) => Promise<boolean | undefined>
   'sunshine.credentials': (action: 'read' | 'forget') => Promise<SunshineCredentialState>
   addToSteam: (appName: string, runner: Runner) => Promise<boolean>
   removeFromSteam: (appName: string, runner: Runner) => Promise<boolean>

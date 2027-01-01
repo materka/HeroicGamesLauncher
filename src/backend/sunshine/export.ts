@@ -11,6 +11,7 @@ import { supportsSunshineRunner, type SunshineRequest, type SunshineResult } fro
 import { applicationPayload, gameKey, legacyLauncherCommand, ownedIndex, sunshineLaunchArguments, sunshineLaunchCommand } from './model'
 import { SunshineClient } from './client'
 import { rememberConnection, resolveConnection } from './credentials'
+import { recordRegistration } from './registration'
 
 async function heroicCommand(): Promise<string[]> {
   if (isFlatpak) return ['flatpak', 'run', 'com.heroicgameslauncher.hgl']
@@ -142,6 +143,7 @@ let queue: Promise<unknown> = Promise.resolve()
 export function manageSunshine(request: SunshineRequest): Promise<SunshineResult> {
   const result = queue.then(async () => {
     const outcome = await manage(request)
+    recordRegistration(request.appName, request.runner, outcome)
     if (!outcome.success || request.rememberPassword !== true || !request.connection.password) return outcome
     try {
       await rememberConnection(request.connection)

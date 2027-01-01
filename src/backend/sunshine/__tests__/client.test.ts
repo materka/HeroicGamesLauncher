@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SunshineClient } from './client'
+import { SunshineClient } from '../client'
 
 const linuxDescribe = process.platform === 'linux' ? describe : describe.skip
 

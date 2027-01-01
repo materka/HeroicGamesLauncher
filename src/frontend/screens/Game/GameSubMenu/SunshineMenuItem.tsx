@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Alert, Dialog, DialogActions, DialogContent, DialogTitle, Stack } from '@mui/material'
 import { WbSunny as SunshineIcon } from '@mui/icons-material'
 import { TextInputField } from 'frontend/components/UI'
@@ -30,7 +30,24 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<SunshineResult>()
 
-  if (!isLinux || !supportsSunshineRunner(runner)) return null
+  const [registration, setRegistration] = useState<{ appName: string; runner: Runner; exported?: boolean }>()
+  const supported = isLinux && supportsSunshineRunner(runner)
+  const exported = registration?.appName === appName && registration.runner === runner
+    ? registration.exported
+    : undefined
+
+  useEffect(() => {
+    if (!supported || open) return
+    let cancelled = false
+    void window.api.sunshineRegistration(appName, runner).then((status) => {
+      if (!cancelled) setRegistration({ appName, runner, exported: status })
+    }).catch(() => {
+      // An unavailable status check must not overwrite previously confirmed state.
+    })
+    return () => { cancelled = true }
+  }, [appName, runner, supported, open])
+
+  if (!supported) return null
 
   async function openDialog() {
     setOpen(true)
@@ -85,6 +102,9 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
         rememberPassword: remember && !!password
       })
       setResult(outcome)
+      if (outcome.success) {
+        setRegistration({ appName, runner, exported: outcome.exported })
+      }
       if (outcome.success && remember && password) {
         try {
           setCredentials(await window.api.sunshineCredentials('read'))
@@ -114,7 +134,7 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
         onClick={() => void openDialog()}
       >
         <SunshineIcon />
-        {isInstalled ? 'Add to Sunshine' : 'Manage Sunshine export'}
+        {exported ? 'Remove from Sunshine' : isInstalled ? 'Add to Sunshine' : 'Manage Sunshine export'}
       </button>
       <Dialog
         open={open}

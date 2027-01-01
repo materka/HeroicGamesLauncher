@@ -1,7 +1,7 @@
 import {
   applicationPayload, gameKey, legacyLauncherCommand, ownedIndex,
   sunshineLaunchArguments, sunshineLaunchCommand
-} from './model'
+} from '../model'
 
 describe('Sunshine export', () => {
   it('creates stable, runner-specific game keys', () => {

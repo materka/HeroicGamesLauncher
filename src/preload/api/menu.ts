@@ -13,4 +13,4 @@ export const addToSteam = makeHandlerInvoker('addToSteam')
 export const shortcutsExists = makeHandlerInvoker('shortcutsExists')
 export const isAddedToSteam = makeHandlerInvoker('isAddedToSteam')
 
-export { manageSunshine, sunshineCredentials } from './sunshine'
+export { manageSunshine, sunshineCredentials, sunshineRegistration } from './sunshine'

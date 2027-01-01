@@ -57,6 +57,13 @@ function decrypt(ciphertext: Buffer): SunshineConnection {
   }
 }
 
+/** Reads a remembered profile without initializing the keyring if no password was saved. */
+export async function savedConnectionProfile(): Promise<SunshineConnectionProfile | undefined> {
+  const ciphertext = await readCiphertext()
+  if (!ciphertext || !canRemember()) return undefined
+  return profile(decrypt(ciphertext))
+}
+
 /** Reports only non-secret settings and whether secure password saving is available. */
 export async function credentialState(): Promise<SunshineCredentialState> {
   const available = canRemember()

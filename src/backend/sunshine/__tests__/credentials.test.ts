@@ -2,7 +2,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { safeStorage } from 'electron'
 import { appFolder } from 'backend/constants/paths'
-import { credentialState, forgetConnection, rememberConnection, resolveConnection } from './credentials'
+import { credentialState, forgetConnection, rememberConnection, resolveConnection, savedConnectionProfile } from '../credentials'
 
 jest.mock('backend/constants/paths', () => ({
   appFolder: require('node:fs').mkdtempSync(
@@ -39,6 +39,11 @@ linuxDescribe('Sunshine saved credentials', () => {
     await rm(appFolder, { recursive: true, force: true })
   })
 
+  it('does not initialize the keyring to check menu status when no password was saved', async () => {
+    expect(await savedConnectionProfile()).toBeUndefined()
+    expect(mockStorage.isEncryptionAvailable).not.toHaveBeenCalled()
+  })
+
   it('stores ciphertext only and exposes connection settings without the password', async () => {
     await rememberConnection(connection)
     expect(await readFile(file)).toEqual(ciphertext)
@@ -46,6 +51,7 @@ linuxDescribe('Sunshine saved credentials', () => {
       canRemember: true, hasSaved: true,
       profile: { port: 47990, username: 'test-user', certificatePath: undefined }
     })
+    expect(await savedConnectionProfile()).toEqual({ port: 47990, username: 'test-user', certificatePath: undefined })
     expect(await resolveConnection({ ...connection, password: '' })).toEqual(connection)
   })
 
