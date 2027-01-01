@@ -14,6 +14,7 @@ import { NavLink } from 'react-router-dom'
 import { CircularProgress, SvgIcon } from '@mui/material'
 import UninstallModal from 'frontend/components/UI/UninstallModal'
 import SteamMoveModal from './SteamMoveModal'
+import SunshineMenuItem from './SunshineMenuItem'
 import { steamCompatdataPrefix } from 'common/steamPrefix'
 import GameContext from '../GameContext'
 import { openInstallGameModal } from 'frontend/state/InstallGameModal'
@@ -444,6 +445,13 @@ export default function GamesSubmenu({
                 ))}
             </>
           )}
+          <SunshineMenuItem
+            appName={appName}
+            runner={runner}
+            title={title}
+            isInstalled={isInstalled}
+            isLinux={isLinux}
+          />
           {/* Steam games already live in Steam */}
           {runner !== 'steam' &&
             (steamRefresh ? (

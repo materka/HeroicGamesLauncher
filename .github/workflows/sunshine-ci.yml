@@ -3,6 +3,7 @@ name: Sunshine fork - sync and Linux build
 on:
   push:
     branches:
+      - main
       - feature/sunshine
   schedule:
     - cron: '17 3 * * *'
@@ -17,7 +18,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'materka/HeroicGamesLauncher' && github.ref == 'refs/heads/feature/sunshine'
+    if: github.repository == 'materka/HeroicGamesLauncher' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/sunshine')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -29,52 +30,24 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       UPSTREAM: Heroic-Games-Launcher/HeroicGamesLauncher
-      FEATURE: feature/sunshine
     steps:
-      - name: Sync the clean main branch
-        if: github.event_name != 'push'
+      - name: Merge upstream main into the fork main
+        if: github.event_name != 'push' && github.ref == 'refs/heads/main'
         shell: bash
         run: |
           set -euo pipefail
 
           fork_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
           upstream_sha=$(gh api "repos/$UPSTREAM/git/ref/heads/main" --jq '.object.sha')
-
-          if [[ "$fork_sha" != "$upstream_sha" ]]; then
-            # Refuse to overwrite or merge local-only changes into main.
-            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$fork_sha...$upstream_sha" --jq '.status')
-            if [[ "$status" != "ahead" ]]; then
-              echo "::error::Fork main has diverged from upstream; refusing to overwrite it."
-              exit 1
-            fi
-            gh api --method POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch=main
-          fi
-
-          current_fork=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
-          current_upstream=$(gh api "repos/$UPSTREAM/git/ref/heads/main" --jq '.object.sha')
-
-          if [[ "$current_fork" != "$current_upstream" ]]; then
-            echo "::error::main does not match upstream (or upstream advanced during sync). Retry after inspection."
-            exit 1
-          fi
-
-      - name: Merge upstream main into the Sunshine branch
-        if: github.event_name != 'push'
-        id: merge
-        shell: bash
-        run: |
-          set -euo pipefail
-          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
-          feature_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$FEATURE" --jq '.object.sha')
-          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$feature_sha...$main_sha" --jq '.status')
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$fork_sha...$upstream_sha" --jq '.status')
           case "$status" in
             ahead|diverged)
-              gh api --method POST "repos/$GITHUB_REPOSITORY/merges" \
-                -f base="$FEATURE" -f head="$main_sha" \
-                -f commit_message="Merge upstream main into feature/sunshine"
+              # GitHub merges upstream changes, preserving fork commits.
+              # A conflict fails this step; never force-push or reset main.
+              gh api --method POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch=main
               ;;
             identical|behind)
-              echo "Sunshine branch already contains main."
+              echo "Fork main already contains upstream main."
               ;;
             *)
               echo "::error::Unexpected comparison status: $status"
@@ -82,8 +55,16 @@ jobs:
               ;;
           esac
 
+          current_fork=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          current_upstream=$(gh api "repos/$UPSTREAM/git/ref/heads/main" --jq '.object.sha')
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$current_fork...$current_upstream" --jq '.status')
+          if [[ "$status" != "behind" && "$status" != "identical" ]]; then
+            echo "::error::Fork main has not incorporated upstream (or upstream advanced during sync). Retry after inspection."
+            exit 1
+          fi
+
       - name: Report sync failure
-        if: failure() && github.event_name != 'push'
+        if: failure() && github.event_name != 'push' && github.ref == 'refs/heads/main'
         shell: bash
         run: |
           set -euo pipefail
@@ -107,7 +88,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             sha="$GITHUB_SHA"
           else
-            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$FEATURE" --jq '.object.sha')
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
           fi
           tag="sunshine-$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -187,6 +168,7 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      SOURCE_REF: ${{ github.ref_name }}
       SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
@@ -207,4 +189,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "Heroic Sunshine fork (${SOURCE_SHA:0:12})" \
             --prerelease --latest=false \
-            --notes "Unofficial Linux x86_64 build of the feature/sunshine branch from $SOURCE_SHA. RPM is unsigned; verify SHA256SUMS.txt. The app version includes +sunshine. The package uses Heroic's existing application identity."
+            --notes "Unofficial Linux x86_64 build of $SOURCE_REF from $SOURCE_SHA. RPM is unsigned; verify SHA256SUMS.txt. The app version includes +sunshine. The package uses Heroic's existing application identity."

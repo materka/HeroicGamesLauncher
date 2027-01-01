@@ -1,3 +1,4 @@
+import type { SunshineRequest, SunshineResult } from './sunshine'
 import type { OpenDialogOptions, TitleBarOverlay } from 'electron'
 
 import type { SystemInformation } from 'backend/utils/systeminfo'
@@ -436,6 +437,7 @@ interface AsyncIPCFunctions {
   removeWineVersion: (release: WineVersionInfo) => Promise<void>
   'wine.isValidVersion': (release: WineInstallation) => Promise<boolean>
   shortcutsExists: (appName: string, runner: Runner) => boolean
+  'sunshine.manage': (request: SunshineRequest) => Promise<SunshineResult>
   addToSteam: (appName: string, runner: Runner) => Promise<boolean>
   removeFromSteam: (appName: string, runner: Runner) => Promise<boolean>
   isAddedToSteam: (appName: string, runner: Runner) => Promise<boolean>
