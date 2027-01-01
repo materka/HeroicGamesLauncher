@@ -12,7 +12,7 @@ The workflow builds pushes to main or feature/sunshine-stable. After the stable-
 
 ## Installation and use
 
-Choose the fork's x86_64 RPM or AppImage on GitHub Releases. Each successful source commit receives a separate unofficial prerelease and SHA-256 checksums. RPMs are unsigned. The RPM package name is `heroic-sunshine`, with a CI-specific release number of `1.sunshine.<run number>` and explicit conflicts with `heroic-games-launcher` (Nobara) and `heroic` (upstream RPM). It intentionally keeps Heroic's executable, application ID, URL protocol and user configuration, so the two variants cannot be installed side by side. On Nobara, switch using a reviewed `sudo dnf swap heroic-games-launcher ./Heroic-Sunshine-*.rpm` transaction after backing up configuration; switch back using `sudo dnf swap heroic-sunshine heroic-games-launcher`. Future fork RPMs can be installed with DNF, and regular Nobara updates will not replace the differently named fork. The workflow verifies the package name, release and conflicts before publishing. The application version contains SemVer build metadata (for example `2.22.4+sunshine`), its version name contains Sunshine, and existing Heroic configuration and application identity are retained. Upstream update checking is not changed.
+Choose the fork's x86_64 RPM or AppImage on GitHub Releases. Each successful source commit receives a separate unofficial prerelease and SHA-256 checksums. New RPMs are signed with the fork's dedicated OpenPGP signing key; historical test releases before signing was enabled are unsigned. The signed release also contains the public key. The RPM package name is `heroic-sunshine`, with a CI-specific release number of `1.sunshine.<run number>` and explicit conflicts with `heroic-games-launcher` (Nobara) and `heroic` (upstream RPM). It intentionally keeps Heroic's executable, application ID, URL protocol and user configuration, so the two variants cannot be installed side by side. On Nobara, switch using a reviewed `sudo dnf swap heroic-games-launcher ./Heroic-Sunshine-*.rpm` transaction after backing up configuration; switch back using `sudo dnf swap heroic-sunshine heroic-games-launcher`. With the signed DNF repository enabled (see below), future fork RPMs update through normal `dnf upgrade` / `dnf update`; regular Nobara updates will not replace the differently named fork. The workflow verifies the package name, release and conflicts before publishing. The application version contains SemVer build metadata (for example `2.22.4+sunshine`), its version name contains Sunshine, and existing Heroic configuration and application identity are retained. Upstream update checking is not changed.
 
 On Linux, open the menu for an installed Epic, GOG, Amazon or sideloaded title and select **Add to Sunshine**. Enter the local Sunshine web UI username and password. The default port is 47990. Heroic trusts the local public `cacert.pem` (normally `~/.config/sunshine/credentials/cacert.pem`), or you can provide the absolute path to the public certificate. Certificate validation stays enabled. Credentials are used only for the open dialog, never saved to disk. The first release connects only to Sunshine on the same host, via IPv4 loopback.
 
@@ -20,6 +20,41 @@ Click **Add / refresh** to export the game using Heroic's installed launcher and
 
 Native RPM/AppImage Heroic on the same host as Sunshine is the primary target. A Flatpak launch command is generated if applicable, but Flatpak host filesystem access (including cert/cover access) needs separate verification. Sunshine's auto-detach / wait-all handling accommodates the launcher; if Heroic forwards to an existing instance, Moonlight may need to stop the session manually. Do not edit Sunshine's app list concurrently with Heroic exports (Sunshine uses positional indexes). Bulk/automatic export and remote servers are not included in this initial version.
 
+## Signed DNF repository
+
+Once the stable fork has become the default branch and the first Pages deployment has succeeded, the repository configuration is available at:
+
+    https://materka.github.io/HeroicGamesLauncher/heroic-sunshine.repo
+
+Verify the public signing key fingerprint independently against the maintainer's fingerprint before accepting it:
+
+    curl -fsSLo /tmp/heroic-sunshine.asc https://materka.github.io/HeroicGamesLauncher/RPM-GPG-KEY-heroic-sunshine.asc
+    gpg --show-keys --with-fingerprint /tmp/heroic-sunshine.asc
+
+After checking the fingerprint, install the repository file:
+
+    sudo curl -fsSLo /etc/yum.repos.d/heroic-sunshine.repo https://materka.github.io/HeroicGamesLauncher/heroic-sunshine.repo
+    sudo dnf makecache --repo=heroic-sunshine
+
+For the initial replacement of Nobara's Heroic package, review the transaction:
+
+    sudo dnf swap heroic-games-launcher heroic-sunshine
+
+For later versions use:
+
+    sudo dnf update heroic-sunshine
+
+The repository checks both RPM signatures and signed RPM metadata. Only the package name `heroic-sunshine` is included. Pages serves the metadata and public key; the RPM itself is downloaded from an immutable, commit-specific GitHub Release. Older builds remain in Releases but only the currently deployed main build is advertised to DNF. Test-branch builds can be downloaded individually; they never deploy to the production repository.
+
+### Maintainer setup (once)
+
+1. In GitHub Pages settings, choose GitHub Actions as the publishing source.
+2. Generate a dedicated OpenPGP signing key for this fork on a trusted machine. Use an RSA signing key with no passphrase for unattended CI. Keep a protected offline backup, never commit the private key, and do not reuse a personal signing key.
+3. Store the ASCII-armored private key in the repository Actions secret `SUNSHINE_RPM_GPG_KEY` and the complete 40-character public fingerprint in the Actions repository variable `SUNSHINE_RPM_GPG_FINGERPRINT`.
+4. Review the successful signed build and metadata generation from the feature branch before promoting to main. Pages deployment is restricted to main; the signed release and metadata artifacts can be tested before promotion.
+
+The signing and repository metadata jobs use separate temporary keyrings and verify their signing identity. Builds fail closed without signing configuration. The Pages metadata job checks the downloaded RPM's signature and verifies that the metadata points at the exact published asset before signing and deploying. No RPM binaries or private signing material are committed to the repository.
+
 ## CI
 
-GitHub Actions uses the upstream dependency setup, validates build branding, runs type checks and Jest unit tests, packages both Linux formats, and publishes prereleases. No generated branding modifications are committed to upstream sources.
+GitHub Actions uses the upstream dependency setup, validates build branding, runs type checks and Jest unit tests, packages both Linux formats, signs RPMs in a separate job, publishes prereleases, generates signed RPM repository metadata, and deploys to Pages only from main. No generated branding modifications are committed to upstream sources.

@@ -213,8 +213,79 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  sign-rpm:
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: heroic-sunshine-linux-x64
+          path: release-assets
+
+      - name: Install RPM signing tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y rpm gnupg
+
+      - name: Sign RPM and verify signing identity
+        shell: bash
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.SUNSHINE_RPM_GPG_KEY }}
+          RPM_SIGNING_FINGERPRINT: ${{ vars.SUNSHINE_RPM_GPG_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RPM_SIGNING_FINGERPRINT" ]]; then
+            echo "::error::Set repository variable SUNSHINE_RPM_GPG_FINGERPRINT."
+            exit 1
+          fi
+          fingerprint="${RPM_SIGNING_FINGERPRINT^^}"
+          [[ "$fingerprint" =~ ^[A-F0-9]{40}$ ]]
+          if [[ -z "$RPM_SIGNING_KEY" ]]; then
+            echo "::error::Set repository secret SUNSHINE_RPM_GPG_KEY before publishing."
+            exit 1
+          fi
+          umask 077
+          export GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/sunshine-gnupg.XXXXXX")
+          trap 'gpgconf --kill all || true; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s' "$RPM_SIGNING_KEY" | gpg --batch --import
+          unset RPM_SIGNING_KEY
+          actual=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" && !found {print $10; found=1}')
+          [[ "$actual" == "$fingerprint" ]]
+          public_key=release-assets/RPM-GPG-KEY-heroic-sunshine.asc
+          gpg --batch --armor --export "$fingerprint" > "$public_key"
+          shopt -s nullglob
+          rpms=(release-assets/*.rpm)
+          [[ "${#rpms[@]}" == 1 ]]
+          for rpm_file in "${rpms[@]}"; do
+            rpmsign --addsign --define "_gpg_name $fingerprint" \
+              --define "_gpg_path $GNUPGHOME" --define "__gpg /usr/bin/gpg" \
+              --define "_gpg_digest_algo sha256" "$rpm_file"
+          done
+          rpmdb=$(mktemp -d "$RUNNER_TEMP/sunshine-rpmdb.XXXXXX")
+          rpm --dbpath "$rpmdb" --initdb
+          rpmkeys --dbpath "$rpmdb" --import "$public_key"
+          for rpm_file in release-assets/*.rpm; do
+            result=$(rpmkeys --dbpath "$rpmdb" --checksig --verbose "$rpm_file")
+            printf '%s\n' "$result"
+            grep -Eiq 'signature.*: OK' <<< "$result"
+            [[ "$(rpm -qp --qf '%{NAME} %{ARCH}' "$rpm_file")" == "heroic-sunshine x86_64" ]]
+          done
+          cd release-assets
+          sha256sum ./*.rpm ./*.AppImage ./RPM-GPG-KEY-heroic-sunshine.asc > SHA256SUMS.txt
+          chmod 644 ./*.rpm ./*.AppImage ./RPM-GPG-KEY-heroic-sunshine.asc SHA256SUMS.txt
+          echo "Verified RPM signing fingerprint: $fingerprint" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: heroic-sunshine-signed-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
-    needs: [prepare, build-linux]
+    needs: [prepare, sign-rpm]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -226,7 +297,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: heroic-sunshine-linux-x64
+          name: heroic-sunshine-signed-assets
           path: release-assets
 
       - name: Publish unofficial pre-release
@@ -241,4 +312,147 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "Heroic Sunshine stable-based fork (${SOURCE_SHA:0:12})" \
             --prerelease --latest=false \
-            --notes "Unofficial Linux x86_64 build based on a stable upstream Heroic release, from $SOURCE_REF from $SOURCE_SHA. RPM is unsigned; verify SHA256SUMS.txt. The app version includes +sunshine. The package uses Heroic's existing application identity."
+            --notes "Unofficial Linux x86_64 build based on a stable upstream Heroic release, from $SOURCE_REF from $SOURCE_SHA. RPM is signed; verify the signing key fingerprint and SHA256SUMS.txt. The app version includes +sunshine. The package uses Heroic's existing application identity."
+
+  repository-metadata:
+    needs: [prepare, publish]
+    if: always() && needs.prepare.result == 'success' && (needs.publish.result == 'success' || (needs.prepare.outputs.build == 'false' && needs.publish.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      RPM_SIGNING_FINGERPRINT: ${{ vars.SUNSHINE_RPM_GPG_FINGERPRINT }}
+    steps:
+      - name: Install repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y createrepo-c rpm gnupg
+
+      - name: Download and verify published RPM
+        shell: bash
+        run: |
+          set -euo pipefail
+          fingerprint="${RPM_SIGNING_FINGERPRINT^^}"
+          [[ "$fingerprint" =~ ^[A-F0-9]{40}$ ]]
+          mkdir -p release-assets repo-packages pages/rpm/x86_64
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.rpm' --pattern 'RPM-GPG-KEY-heroic-sunshine.asc' \
+            --pattern 'SHA256SUMS.txt' --dir release-assets
+          (
+            cd release-assets
+            sha256sum --ignore-missing --check SHA256SUMS.txt
+          )
+          public_key=release-assets/RPM-GPG-KEY-heroic-sunshine.asc
+          export GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/sunshine-public.XXXXXX")
+          trap 'gpgconf --kill all || true; rm -rf "$GNUPGHOME"' EXIT
+          actual=$(gpg --batch --with-colons --show-keys "$public_key" | awk -F: '$1=="fpr" && !found {print $10; found=1}')
+          [[ "$actual" == "$fingerprint" ]]
+          [[ "$(gpg --batch --with-colons --show-keys "$public_key" | grep -c '^pub:')" == 1 ]]
+          shopt -s nullglob
+          rpms=(release-assets/*.rpm)
+          [[ "${#rpms[@]}" == 1 ]]
+          rpmdb=$(mktemp -d "$RUNNER_TEMP/sunshine-rpmdb.XXXXXX")
+          rpm --dbpath "$rpmdb" --initdb
+          rpmkeys --dbpath "$rpmdb" --import "$public_key"
+          for rpm_file in release-assets/*.rpm; do
+            result=$(rpmkeys --dbpath "$rpmdb" --checksig --verbose "$rpm_file")
+            printf '%s\n' "$result"
+            grep -Eiq 'signature.*: OK' <<< "$result"
+            [[ "$(rpm -qp --qf '%{NAME} %{ARCH}' "$rpm_file")" == "heroic-sunshine x86_64" ]]
+          done
+          cp "${rpms[@]}" repo-packages/
+          cp "$public_key" pages/RPM-GPG-KEY-heroic-sunshine.asc
+
+      - name: Generate RPM metadata referencing GitHub Releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ASSET_BASE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/"
+          createrepo_c --compress-type gz --baseurl "$ASSET_BASE" \
+            --outputdir pages/rpm/x86_64 repo-packages
+          # Refuse publication unless the package location resolves to the actual release.
+          python3 - <<'PY'
+          import gzip, os, pathlib, urllib.parse, xml.etree.ElementTree as ET
+          root = pathlib.Path('pages/rpm/x86_64')
+          ns = {'r': 'http://linux.duke.edu/metadata/repo', 'c': 'http://linux.duke.edu/metadata/common'}
+          primary = ET.parse(root / 'repodata/repomd.xml').find("r:data[@type='primary']/r:location", ns)
+          path = root / primary.attrib['href']
+          opener = gzip.open if path.suffix == '.gz' else open
+          with opener(path, 'rb') as stream:
+              locations = ET.parse(stream).findall('c:package/c:location', ns)
+          (rpm,) = pathlib.Path('repo-packages').glob('*.rpm')
+          base = os.environ['ASSET_BASE']
+          (location,) = locations
+          resolved = urllib.parse.urljoin(location.attrib.get('{http://www.w3.org/XML/1998/namespace}base', ''), location.attrib['href'])
+          expected = base + rpm.name
+          assert resolved == expected, (resolved, expected)
+          print('Verified RPM download location:', resolved)
+          PY
+
+          cat > pages/heroic-sunshine.repo <<'EOF'
+          [heroic-sunshine]
+          name=Heroic Sunshine (stable upstream)
+          baseurl=https://materka.github.io/HeroicGamesLauncher/rpm/x86_64/
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=https://materka.github.io/HeroicGamesLauncher/RPM-GPG-KEY-heroic-sunshine.asc
+          sslverify=1
+          includepkgs=heroic-sunshine
+          metadata_expire=6h
+          EOF
+          cat > pages/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en"><meta charset="utf-8"><title>Heroic Sunshine RPM repository</title>
+          <h1>Heroic Sunshine RPM repository</h1>
+          <p>Unofficial stable-based Heroic builds for Linux x86_64.</p>
+          <p><a href="heroic-sunshine.repo">DNF repository configuration</a> ·
+          <a href="RPM-GPG-KEY-heroic-sunshine.asc">Public signing key</a></p>
+          </html>
+          EOF
+
+      - name: Sign and verify repository metadata
+        shell: bash
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.SUNSHINE_RPM_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          fingerprint="${RPM_SIGNING_FINGERPRINT^^}"
+          [[ "$fingerprint" =~ ^[A-F0-9]{40}$ ]]
+          if [[ -z "$RPM_SIGNING_KEY" ]]; then
+            echo "::error::Set repository secret SUNSHINE_RPM_GPG_KEY before publishing."
+            exit 1
+          fi
+          umask 077
+          export GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/sunshine-gnupg.XXXXXX")
+          trap 'gpgconf --kill all || true; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s' "$RPM_SIGNING_KEY" | gpg --batch --import
+          unset RPM_SIGNING_KEY
+          actual=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" && !found {print $10; found=1}')
+          [[ "$actual" == "$fingerprint" ]]
+          metadata=pages/rpm/x86_64/repodata/repomd.xml
+          gpg --batch --armor --local-user "$fingerprint" --detach-sign \
+            --output "$metadata.asc" "$metadata"
+          gpg --batch --verify "$metadata.asc" "$metadata"
+          chmod 644 "$metadata.asc"
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: pages
+
+  deploy-repository:
+    needs: repository-metadata
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy DNF repository to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
