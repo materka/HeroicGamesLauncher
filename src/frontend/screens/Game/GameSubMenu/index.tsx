@@ -16,6 +16,7 @@ import GameContext from '../GameContext'
 import { openInstallGameModal } from 'frontend/state/InstallGameModal'
 import useGlobalState from 'frontend/state/GlobalStateV2'
 import EditGameDialog from 'frontend/components/UI/EditGameDialog'
+import SunshineMenuItem from './SunshineMenuItem'
 
 import {
   ArrowUpward as ArrowUpwardIcon,
@@ -380,6 +381,13 @@ export default function GamesSubmenu({
                 ))}
             </>
           )}
+          <SunshineMenuItem
+            appName={appName}
+            runner={runner}
+            title={title}
+            isInstalled={isInstalled}
+            isLinux={isLinux}
+          />
           {steamRefresh ? (
             refreshCircle()
           ) : (

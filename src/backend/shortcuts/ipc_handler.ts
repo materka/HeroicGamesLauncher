@@ -1,3 +1,4 @@
+import '../sunshine/ipc_handler'
 import { existsSync } from 'graceful-fs'
 import { addListener, addHandler } from 'backend/ipc'
 import i18next from 'i18next'
