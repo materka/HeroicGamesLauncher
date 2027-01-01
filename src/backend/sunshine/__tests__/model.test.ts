@@ -1,5 +1,5 @@
 import {
-  applicationPayload, gameKey, legacyLauncherCommand, ownedIndex,
+  applicationPayload, canRefreshCover, gameKey, legacyLauncherCommand, ownedIndex,
   sunshineLaunchArguments, sunshineLaunchCommand
 } from '../model'
 
@@ -42,6 +42,14 @@ describe('Sunshine export', () => {
     ]
     expect(ownedIndex(apps, args, legacy)).toBe(3)
     expect(ownedIndex(apps.slice(0, 3), args, legacy)).toBe(-1)
+  })
+
+  it('refreshes only missing or Heroic-managed covers, preserving custom Sunshine artwork', () => {
+    const path = '/managed/cover.png'
+    expect(canRefreshCover(undefined, path)).toBe(true)
+    expect(canRefreshCover({ 'image-path': '' }, path)).toBe(true)
+    expect(canRefreshCover({ 'image-path': path }, path)).toBe(true)
+    expect(canRefreshCover({ 'image-path': '/custom/art.png' }, path)).toBe(false)
   })
 
   it('preserves global Sunshine preparation commands and enables process tracking', () => {

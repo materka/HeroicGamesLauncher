@@ -4,6 +4,12 @@ import type { Runner } from 'common/types'
 export interface SunshineApp {
   name?: string
   cmd?: string
+  'image-path'?: string
+}
+
+/** Only replace missing artwork or the cover managed by this integration. */
+export function canRefreshCover(entry: SunshineApp | undefined, managedPath: string): boolean {
+  return !entry?.['image-path'] || entry['image-path'] === managedPath
 }
 
 export function gameKey(runner: Runner, appName: string): string {
