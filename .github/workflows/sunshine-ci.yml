@@ -149,7 +149,7 @@ jobs:
       - uses: ./.github/actions/install-deps
 
       - name: Test fork branding
-        run: node --test .github/sunshine/brand-build.test.cjs
+        run: node --test .github/sunshine/brand-build.test.cjs .github/sunshine/configure-rpm.test.cjs
 
       - name: Apply fork branding to this build only
         run: node .github/sunshine/brand-build.cjs
@@ -160,8 +160,32 @@ jobs:
       - name: Run unit tests
         run: pnpm test:ci
 
+      - name: Configure fork RPM identity
+        run: node .github/sunshine/configure-rpm.cjs
+
       - name: Package Linux x86_64
         run: pnpm dist:linux AppImage rpm --x64 --publish=never
+
+      - name: Verify RPM identity and conflict metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rpms=(dist/*.rpm)
+          if (( ${#rpms[@]} != 1 )); then
+            echo "::error::Expected exactly one x86_64 RPM."
+            exit 1
+          fi
+          rpm_file="${rpms[0]}"
+          name=$(rpm -qp --qf '%{NAME}' "$rpm_file")
+          release=$(rpm -qp --qf '%{RELEASE}' "$rpm_file")
+          conflicts=$(rpm -qp --conflicts "$rpm_file")
+          [[ "$name" == "heroic-sunshine" ]]
+          [[ "$release" == "1.sunshine.$GITHUB_RUN_NUMBER" ]]
+          grep -Fxq 'heroic-games-launcher' <<< "$conflicts"
+          grep -Fxq 'heroic' <<< "$conflicts"
+          rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file" | tee -a "$GITHUB_STEP_SUMMARY"
+
 
       - name: Collect named packages and checksums
         shell: bash
