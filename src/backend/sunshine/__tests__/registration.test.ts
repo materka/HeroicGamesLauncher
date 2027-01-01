@@ -1,13 +1,13 @@
 import { readRegistration, recordRegistration } from '../registration'
-import { savedConnectionProfile } from '../credentials'
+import { rememberedConnectionProfile } from '../credentials'
 import type { SunshineRequest, SunshineResult } from 'common/types/sunshine'
 
-jest.mock('../credentials', () => ({ savedConnectionProfile: jest.fn() }))
+jest.mock('../credentials', () => ({ rememberedConnectionProfile: jest.fn() }))
 
 const success = (exported: boolean): SunshineResult => ({ success: true, exported, message: 'Confirmed' })
 const failed: SunshineResult = { success: false, message: 'Unavailable' }
 const check = jest.fn<Promise<SunshineResult>, [SunshineRequest]>()
-const mockProfile = jest.mocked(savedConnectionProfile)
+const mockProfile = jest.mocked(rememberedConnectionProfile)
 
 const linuxDescribe = process.platform === 'linux' ? describe : describe.skip
 

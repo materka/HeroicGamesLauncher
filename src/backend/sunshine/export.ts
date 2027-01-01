@@ -10,7 +10,7 @@ import type { GameInfo } from 'common/types'
 import { supportsSunshineRunner, type SunshineRequest, type SunshineResult } from 'common/types/sunshine'
 import { applicationPayload, gameKey, legacyLauncherCommand, ownedIndex, sunshineLaunchArguments, sunshineLaunchCommand } from './model'
 import { SunshineClient } from './client'
-import { rememberConnection, resolveConnection } from './credentials'
+import { rememberConnection, rememberSessionConnection, resolveConnection } from './credentials'
 import { recordRegistration } from './registration'
 
 async function heroicCommand(): Promise<string[]> {
@@ -144,12 +144,18 @@ export function manageSunshine(request: SunshineRequest): Promise<SunshineResult
   const result = queue.then(async () => {
     const outcome = await manage(request)
     recordRegistration(request.appName, request.runner, outcome)
-    if (!outcome.success || request.rememberPassword !== true || !request.connection.password) return outcome
+    if (!outcome.success || !request.connection.password) return outcome
+    const scope = request.rememberPassword
+    if (scope !== 'session' && scope !== 'permanent') return outcome
     try {
-      await rememberConnection(request.connection)
-      return { ...outcome, message: outcome.message + ' Password remembered securely.' }
+      if (scope === 'permanent') {
+        await rememberConnection(request.connection)
+        return { ...outcome, message: outcome.message + ' Password remembered securely.' }
+      }
+      rememberSessionConnection(request.connection)
+      return { ...outcome, message: outcome.message + ' Password remembered for this Heroic session.' }
     } catch {
-      return { ...outcome, message: outcome.message + ' Password was not saved: secure storage is unavailable or could not be written.' }
+      return { ...outcome, message: outcome.message + ' Password was not remembered. If permanent storage is unavailable, choose Remember for this session.' }
     }
   })
   queue = result.catch(() => undefined)

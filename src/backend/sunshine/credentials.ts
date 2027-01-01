@@ -11,6 +11,8 @@ import type {
 } from 'common/types/sunshine'
 
 const credentialFile = join(appFolder, 'sunshine', 'credentials.enc')
+// Session credentials exist only in the main process and are never serialized to disk.
+let sessionConnection: SunshineConnection | undefined
 const connectionSchema = z.object({
   port: z.number().int().min(1).max(65535),
   username: z.string().min(1).refine((value) => !value.includes(':')),
@@ -18,7 +20,7 @@ const connectionSchema = z.object({
   certificatePath: z.string().optional()
 })
 
-function canRemember(): boolean {
+function canRememberPermanently(): boolean {
   try {
     // Electron's basic_text backend uses a publicly known encryption password.
     return process.platform === 'linux' &&
@@ -49,7 +51,7 @@ async function readCiphertext(): Promise<Buffer | undefined> {
 }
 
 function decrypt(ciphertext: Buffer): SunshineConnection {
-  if (!canRemember()) throw new Error('Secure credential storage is unavailable.')
+  if (!canRememberPermanently()) throw new Error('Secure credential storage is unavailable.')
   try {
     return connectionSchema.parse(JSON.parse(safeStorage.decryptString(ciphertext)))
   } catch {
@@ -57,26 +59,31 @@ function decrypt(ciphertext: Buffer): SunshineConnection {
   }
 }
 
-/** Reads a remembered profile without initializing the keyring if no password was saved. */
-export async function savedConnectionProfile(): Promise<SunshineConnectionProfile | undefined> {
+/** Returns only public settings; session credentials do not require a keyring. */
+export async function rememberedConnectionProfile(): Promise<SunshineConnectionProfile | undefined> {
+  if (sessionConnection) return profile(sessionConnection)
   const ciphertext = await readCiphertext()
-  if (!ciphertext || !canRemember()) return undefined
+  if (!ciphertext || !canRememberPermanently()) return undefined
   return profile(decrypt(ciphertext))
 }
 
 /** Reports only non-secret settings and whether secure password saving is available. */
 export async function credentialState(): Promise<SunshineCredentialState> {
-  const available = canRemember()
-  let hasSaved = false
+  const available = canRememberPermanently()
+  if (sessionConnection) {
+    return { canRememberPermanently: available, hasRemembered: true, scope: 'session', profile: profile(sessionConnection) }
+  }
+  let hasRemembered = false
   try {
     const ciphertext = await readCiphertext()
-    hasSaved = !!ciphertext
-    if (!ciphertext || !available) return { canRemember: available, hasSaved }
-    return { canRemember: available, hasSaved, profile: profile(decrypt(ciphertext)) }
+    hasRemembered = !!ciphertext
+    if (!ciphertext) return { canRememberPermanently: available, hasRemembered }
+    if (!available) return { canRememberPermanently: available, hasRemembered, scope: 'permanent' }
+    return { canRememberPermanently: available, hasRemembered, scope: 'permanent', profile: profile(decrypt(ciphertext)) }
   } catch {
     return {
-      canRemember: available,
-      hasSaved,
+      canRememberPermanently: available,
+      hasRemembered,
       message: 'Cannot read saved Sunshine credentials. Enter your password again.'
     }
   }
@@ -85,9 +92,12 @@ export async function credentialState(): Promise<SunshineCredentialState> {
 /** Uses the stored password only for its original connection profile. */
 export async function resolveConnection(connection: SunshineConnection): Promise<SunshineConnection> {
   if (connection.password) return connection
-  const ciphertext = await readCiphertext()
-  if (!ciphertext) throw new Error('Enter your Sunshine username and password.')
-  const saved = decrypt(ciphertext)
+  let saved = sessionConnection
+  if (!saved) {
+    const ciphertext = await readCiphertext()
+    if (!ciphertext) throw new Error('Enter your Sunshine username and password.')
+    saved = decrypt(ciphertext)
+  }
   if (saved.port !== connection.port ||
       saved.username !== connection.username ||
       (saved.certificatePath ?? '') !== (connection.certificatePath ?? '')) {
@@ -96,9 +106,14 @@ export async function resolveConnection(connection: SunshineConnection): Promise
   return saved
 }
 
+/** Keeps a successfully authenticated connection in memory until Heroic exits or it is forgotten. */
+export function rememberSessionConnection(connection: SunshineConnection): void {
+  sessionConnection = connectionSchema.parse(connection)
+}
+
 /** Persists an explicitly requested, successfully authenticated connection. No plaintext fallback. */
 export async function rememberConnection(connection: SunshineConnection): Promise<void> {
-  if (!canRemember()) throw new Error('Secure credential storage is unavailable.')
+  if (!canRememberPermanently()) throw new Error('Secure credential storage is unavailable.')
   const validated = connectionSchema.parse(connection)
   const ciphertext = safeStorage.encryptString(JSON.stringify(validated))
   const temporary = credentialFile + '.' + randomUUID()
@@ -106,13 +121,15 @@ export async function rememberConnection(connection: SunshineConnection): Promis
   try {
     await writeFile(temporary, ciphertext, { mode: 0o600, flag: 'wx' })
     await rename(temporary, credentialFile)
+    sessionConnection = undefined
   } finally {
     await rm(temporary, { force: true })
   }
 }
 
-/** Removes persisted credentials even if the desktop keyring is unavailable. */
+/** Clears both session and persisted credentials even when the desktop keyring is unavailable. */
 export async function forgetConnection(): Promise<SunshineCredentialState> {
+  sessionConnection = undefined
   await rm(credentialFile, { force: true })
   return credentialState()
 }

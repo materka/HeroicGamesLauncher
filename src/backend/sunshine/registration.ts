@@ -1,6 +1,6 @@
 import type { Runner } from 'common/types'
 import { supportsSunshineRunner, type SunshineRequest, type SunshineResult } from 'common/types/sunshine'
-import { savedConnectionProfile } from './credentials'
+import { rememberedConnectionProfile } from './credentials'
 import { gameKey } from './model'
 
 // Only non-secret, last-confirmed registration state is kept for this Heroic session.
@@ -22,7 +22,7 @@ export async function readRegistration(
 ): Promise<boolean | undefined> {
   if (process.platform !== 'linux' || !supportsSunshineRunner(runner)) return undefined
   try {
-    const profile = await savedConnectionProfile()
+    const profile = await rememberedConnectionProfile()
     if (profile) {
       const result = await check({
         action: 'check', appName, runner,

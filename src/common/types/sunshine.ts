@@ -12,9 +12,12 @@ export interface SunshineConnection {
 /** Connection settings safe to expose to the renderer; never includes the stored password. */
 export type SunshineConnectionProfile = Omit<SunshineConnection, 'password'>
 
+export type SunshineRememberScope = 'session' | 'permanent'
+
 export interface SunshineCredentialState {
-  canRemember: boolean
-  hasSaved: boolean
+  canRememberPermanently: boolean
+  hasRemembered: boolean
+  scope?: SunshineRememberScope
   profile?: SunshineConnectionProfile
   message?: string
 }
@@ -24,7 +27,7 @@ export interface SunshineRequest {
   appName: string
   runner: Runner
   connection: SunshineConnection
-  rememberPassword?: boolean
+  rememberPassword?: SunshineRememberScope
 }
 
 export type SunshineResult =

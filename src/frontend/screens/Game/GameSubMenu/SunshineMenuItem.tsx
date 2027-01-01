@@ -7,6 +7,7 @@ import {
   supportsSunshineRunner,
   type SunshineAction,
   type SunshineCredentialState,
+  type SunshineRememberScope,
   type SunshineResult
 } from 'common/types/sunshine'
 
@@ -26,7 +27,7 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
   const [password, setPassword] = useState('')
   const [certificatePath, setCertificatePath] = useState('')
   const [credentials, setCredentials] = useState<SunshineCredentialState>()
-  const [remember, setRemember] = useState(false)
+  const [remember, setRemember] = useState<SunshineRememberScope | 'none'>('none')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<SunshineResult>()
 
@@ -54,7 +55,7 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
     setBusy(true)
     setPassword('')
     setResult(undefined)
-    setRemember(false)
+    setRemember('none')
     setCredentials(undefined)
     try {
       const state = await window.api.sunshineCredentials('read')
@@ -65,7 +66,7 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
         setCertificatePath(state.profile.certificatePath ?? '')
       }
     } catch {
-      setCredentials({ canRemember: false, hasSaved: false })
+      setCredentials({ canRememberPermanently: false, hasRemembered: false })
     } finally {
       setBusy(false)
     }
@@ -83,7 +84,7 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
     setResult(undefined)
     try {
       setCredentials(await window.api.sunshineCredentials('forget'))
-      setRemember(false)
+      setRemember('none')
       setPassword('')
     } catch {
       setResult({ success: false, message: 'Unable to forget the saved password.' })
@@ -99,13 +100,13 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
       const outcome = await window.api.manageSunshine({
         action, appName, runner,
         connection: { port: Number(port), username, password, certificatePath: certificatePath.trim() || undefined },
-        rememberPassword: remember && !!password
+        rememberPassword: remember !== 'none' && password ? remember : undefined
       })
       setResult(outcome)
       if (outcome.success) {
         setRegistration({ appName, runner, exported: outcome.exported })
       }
-      if (outcome.success && remember && password) {
+      if (outcome.success && remember !== 'none' && password) {
         try {
           setCredentials(await window.api.sunshineCredentials('read'))
         } catch {
@@ -150,24 +151,39 @@ export default function SunshineMenuItem({ appName, runner, isInstalled, title, 
             <p>Connect to Sunshine on this computer (127.0.0.1).</p>
             <TextInputField htmlId={id + '-port'} label="Sunshine web UI port" value={port} onChange={setPort} inputMode="numeric" disabled={busy} />
             <TextInputField htmlId={id + '-username'} label="Username" autoComplete="off" value={username} onChange={setUsername} disabled={busy} />
-            <TextInputField htmlId={id + '-password'} label="Password" type="password" autoComplete="off" value={password} onChange={setPassword} disabled={busy} placeholder={canUseSaved ? 'Saved password (leave blank to use)' : ''} />
+            <TextInputField htmlId={id + '-password'} label="Password" type="password" autoComplete="off" value={password} onChange={setPassword} disabled={busy} placeholder={canUseSaved ? (credentials?.scope === 'session' ? 'Session password (leave blank to use)' : 'Saved password (leave blank to use)') : ''} />
             <TextInputField htmlId={id + '-certificate'} label="Public certificate path (optional)" value={certificatePath} onChange={setCertificatePath} disabled={busy} />
             <span style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>
               Leave blank to use Sunshine's default local cacert.pem.
             </span>
-            {credentials?.canRemember ? (
+            <fieldset disabled={busy || !password} style={{ display: 'grid', gap: '8px', border: 0, padding: 0, margin: 0 }}>
+              <legend>Remember entered password after a successful connection</legend>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} disabled={busy || !password} />
-                Remember password after a successful connection
+                <input type="radio" name={id + '-remember'} checked={remember === 'none'} onChange={() => setRemember('none')} />
+                Don't remember
               </label>
-            ) : credentials && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <input type="radio" name={id + '-remember'} checked={remember === 'session'} onChange={() => setRemember('session')} />
+                Remember for this session
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <input type="radio" name={id + '-remember'} checked={remember === 'permanent'} onChange={() => setRemember('permanent')} disabled={!credentials?.canRememberPermanently} />
+                Remember permanently
+              </label>
+            </fieldset>
+            {credentials && !credentials.canRememberPermanently && (
               <span style={{ color: 'var(--text-secondary)' }}>
-                Secure password storage is unavailable. Your password will not be saved.
+                Secure permanent storage is unavailable. You can remember the password for this session without saving it to disk.
               </span>
             )}
-            {credentials?.hasSaved && (
+            {credentials?.profile && (
+              <span style={{ color: 'var(--text-secondary)' }}>
+                {credentials.scope === 'session' ? 'Password remembered until Heroic exits.' : 'Password stored securely.'}
+              </span>
+            )}
+            {credentials?.hasRemembered && (
               <button type="button" className="button outline" onClick={() => void forget()} disabled={busy}>
-                Forget saved password
+                Forget remembered password
               </button>
             )}
             {credentials?.message && <Alert severity="warning">{credentials.message}</Alert>}
