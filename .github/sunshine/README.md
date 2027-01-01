@@ -4,11 +4,12 @@ This is an unofficial fork of Heroic Games Launcher. Fork-only business logic an
 
 ## Branches
 
-- `main`: the default branch. It currently still points to the original beta-based fork. Do not merge this stable branch into that beta history. Once the stable build is verified, switch main to the stable-based feature commit using a reviewed, one-time branch ref update; preserve the beta history on its existing branch.
-- `feature/sunshine-stable`: development and testing, starting at official release tag `v2.22.4`.
+- `main`: the maintained default branch, based on the verified official stable release `v2.22.4` and subsequent stable releases. Future changes should start from main.
+- `feature/sunshine-stable`: the original stable-based development and testing branch.
+- `archive/main-beta-before-stable`: immutable-by-convention backup of the exact former main head before promotion to stable.
 - `feature/sunshine`: preserved earlier beta-based work, not the maintained stable branch.
 
-The workflow builds pushes to main or feature/sunshine-stable. After the stable-based feature commit becomes the default branch head, GitHub can run the nightly schedule (03:17 UTC) and manual sync. On main those runs resolve GitHub's latest non-prerelease Heroic release to its exact tagged commit, merge only that commit without force-pushing and stop on conflicts; a failure is reported in the run and, if enabled, via Issues. Before that transition, upstream integration is manual. No personal access token is required.
+The workflow builds pushes to main or feature/sunshine-stable. On main, the nightly schedule (03:17 UTC) and manual sync resolve GitHub's latest non-prerelease Heroic release to its exact tagged commit, merge only that commit without force-pushing and stop on conflicts; a failure is reported in the run and, if enabled, via Issues. No personal access token is required. Previously published source commits reuse their signed RPMs; repository metadata is verified and regenerated, and main deploys it to Pages even when packaging was intentionally skipped.
 
 ## Installation and use
 

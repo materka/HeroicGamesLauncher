@@ -444,7 +444,9 @@ jobs:
 
   deploy-repository:
     needs: repository-metadata
-    if: github.ref == 'refs/heads/main'
+    # Published releases skip packaging and publishing jobs. Deploy only verified
+    # metadata, including when those earlier jobs were intentionally skipped.
+    if: always() && needs.repository-metadata.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       pages: write
