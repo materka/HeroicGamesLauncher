@@ -12,27 +12,34 @@ export function gameKey(runner: Runner, appName: string): string {
     .digest('hex')
 }
 
-export function shellQuote(value: string): string {
-  return "'" + value.replaceAll("'", "'\\''") + "'"
+/** Matches launcher entries generated before direct commands were supported. */
+export function legacyLauncherCommand(path: string): string {
+  return "'" + path.replaceAll("'", "'\\''") + "'"
 }
 
-export function launchScript(
-  command: string[],
-  runner: Runner,
-  appName: string
-): string {
-  if (!command.length || command.some((part) => part.includes('\0'))) {
-    throw new Error('Heroic executable is not available.')
+function sunshineArgument(value: string): string {
+  if (/["\\\r\n\0]/.test(value)) {
+    throw new Error('Heroic executable path contains characters unsupported by Sunshine launch commands.')
   }
-  const query = new URLSearchParams({ appName, runner })
-  return '#!/bin/sh\nexec ' +
-    [...command, '--no-gui', 'heroic://launch?' + query].map(shellQuote).join(' ') +
-    '\n'
+  return '"' + value + '"'
 }
 
-export function ownedIndex(apps: SunshineApp[], command: string): number {
+/** Generates the Heroic protocol arguments; the source marker identifies our own exports. */
+export function sunshineLaunchArguments(runner: Runner, appName: string): string {
+  const query = new URLSearchParams({ appName, runner, gui: 'false', source: 'heroic-sunshine' })
+  return '--no-gui ' + sunshineArgument('heroic://launch?' + query)
+}
+
+/** Sunshine parses a command line rather than evaluating a POSIX shell expression. */
+export function sunshineLaunchCommand(command: string[], runner: Runner, appName: string): string {
+  if (!command.length) throw new Error('Heroic executable is not available.')
+  return command.map(sunshineArgument).join(' ') + ' ' + sunshineLaunchArguments(runner, appName)
+}
+
+/** Recognizes only explicitly marked commands or this game's legacy wrapper. */
+export function ownedIndex(apps: SunshineApp[], launchArguments: string, legacyCommand: string): number {
   const matches = apps.flatMap((entry, index) =>
-    entry.cmd === command ? [index] : []
+    entry.cmd && (entry.cmd === legacyCommand || entry.cmd.endsWith(' ' + launchArguments)) ? [index] : []
   )
   if (matches.length > 1) {
     throw new Error('Sunshine contains duplicate managed entries. Resolve them in Sunshine before continuing.')

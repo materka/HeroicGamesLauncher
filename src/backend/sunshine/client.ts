@@ -125,6 +125,12 @@ export class SunshineClient {
     await this.send('POST', '/api/apps', payload)
   }
 
+  /** Replaces an existing application at its API index. */
+  async update(index: number, payload: SunshineApp): Promise<void> {
+    if (!Number.isInteger(index) || index < 0) throw new Error('Invalid application index.')
+    await this.send('POST', '/api/apps', { ...payload, index })
+  }
+
   async remove(index: number): Promise<void> {
     if (!Number.isInteger(index) || index < 0) throw new Error('Invalid application index.')
     await this.send('DELETE', '/api/apps/' + index)

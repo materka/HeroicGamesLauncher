@@ -1,5 +1,5 @@
 import { app, nativeImage } from 'electron'
-import { access, chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,8 +8,9 @@ import { isAppImage, isFlatpak } from 'backend/constants/environment'
 import { getGame } from 'backend/utils'
 import type { GameInfo } from 'common/types'
 import { supportsSunshineRunner, type SunshineRequest, type SunshineResult } from 'common/types/sunshine'
-import { applicationPayload, gameKey, launchScript, ownedIndex, shellQuote } from './model'
+import { applicationPayload, gameKey, legacyLauncherCommand, ownedIndex, sunshineLaunchArguments, sunshineLaunchCommand } from './model'
 import { SunshineClient } from './client'
+import { rememberConnection, resolveConnection } from './credentials'
 
 async function heroicCommand(): Promise<string[]> {
   if (isFlatpak) return ['flatpak', 'run', 'com.heroicgameslauncher.hgl']
@@ -93,37 +94,42 @@ async function manage(request: SunshineRequest): Promise<SunshineResult> {
     }
     const key = gameKey(request.runner, request.appName)
     const launcher = join(appFolder, 'sunshine', 'launch', key + '.sh')
-    const command = shellQuote(launcher)
-    const client = await SunshineClient.connect(request.connection)
-    const existing = ownedIndex(await client.list(), command)
+    const launchArguments = sunshineLaunchArguments(request.runner, request.appName)
+    const legacy = legacyLauncherCommand(launcher)
+    const client = await SunshineClient.connect(await resolveConnection(request.connection))
+    const existing = ownedIndex(await client.list(), launchArguments, legacy)
     if (request.action === 'check') {
       return { success: true, exported: existing >= 0, message: existing >= 0 ? 'This game is already in Sunshine.' : 'Connected to Sunshine. This game has not been exported.' }
     }
     if (request.action === 'remove') {
       if (existing >= 0) {
         // Re-read immediately before an index-based mutation.
-        const current = ownedIndex(await client.list(), command)
+        const current = ownedIndex(await client.list(), launchArguments, legacy)
         if (current >= 0) await client.remove(current)
       }
-      const stillExported = ownedIndex(await client.list(), command) >= 0
+      const stillExported = ownedIndex(await client.list(), launchArguments, legacy) >= 0
       if (stillExported) throw new Error('Sunshine did not remove the application.')
       return { success: true, exported: false, message: 'Game removed from Sunshine. Your installed game is unchanged.' }
     }
-    // A stable wrapper identifies this fork's entries without touching
-    // unrelated applications that happen to have the same title.
-    const script = launchScript(await heroicCommand(), request.runner, request.appName)
-    await mkdir(dirname(launcher), { recursive: true, mode: 0o700 })
-    await writeFile(launcher, script, { mode: 0o700 })
-    await chmod(launcher, 0o700)
+    const command = sunshineLaunchCommand(await heroicCommand(), request.runner, request.appName)
     if (existing >= 0) {
-      return { success: true, exported: true, message: 'Already in Sunshine. Launcher refreshed; existing Sunshine settings preserved.' }
+      const apps = await client.list()
+      const current = ownedIndex(apps, launchArguments, legacy)
+      if (current >= 0) {
+        if (apps[current].cmd !== command) {
+          // Migrate only the launch command; retain the user's other app settings.
+          await client.update(current, { ...apps[current], cmd: command })
+          if (!(await client.list()).some((app) => app.cmd === command)) throw new Error('Sunshine did not update the launcher command.')
+        }
+        return { success: true, exported: true, message: 'Already in Sunshine. Launcher refreshed; existing Sunshine settings preserved.' }
+      }
     }
     const cover = await makeCover(game, join(appFolder, 'sunshine', 'covers', key + '.png'))
     // An entry may have appeared while artwork was fetched. Do not duplicate it.
-    if (ownedIndex(await client.list(), command) < 0) {
+    if (ownedIndex(await client.list(), launchArguments, legacy) < 0) {
       await client.add(applicationPayload(game.title, command, cover))
     }
-    if (ownedIndex(await client.list(), command) < 0) throw new Error('Sunshine did not save the application.')
+    if (ownedIndex(await client.list(), launchArguments, legacy) < 0) throw new Error('Sunshine did not save the application.')
     return { success: true, exported: true, message: cover ? 'Added to Sunshine with artwork.' : 'Added to Sunshine. No usable artwork was available.' }
   } catch (error) {
     return { success: false, message: error instanceof Error ? error.message : 'Sunshine export failed.' }
@@ -134,7 +140,16 @@ async function manage(request: SunshineRequest): Promise<SunshineResult> {
 // aren't invalidated by other concurrent Heroic exports.
 let queue: Promise<unknown> = Promise.resolve()
 export function manageSunshine(request: SunshineRequest): Promise<SunshineResult> {
-  const result = queue.then(() => manage(request))
+  const result = queue.then(async () => {
+    const outcome = await manage(request)
+    if (!outcome.success || request.rememberPassword !== true || !request.connection.password) return outcome
+    try {
+      await rememberConnection(request.connection)
+      return { ...outcome, message: outcome.message + ' Password remembered securely.' }
+    } catch {
+      return { ...outcome, message: outcome.message + ' Password was not saved: secure storage is unavailable or could not be written.' }
+    }
+  })
   queue = result.catch(() => undefined)
   return result
 }

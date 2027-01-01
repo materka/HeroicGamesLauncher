@@ -9,11 +9,22 @@ export interface SunshineConnection {
   certificatePath?: string
 }
 
+/** Connection settings safe to expose to the renderer; never includes the stored password. */
+export type SunshineConnectionProfile = Omit<SunshineConnection, 'password'>
+
+export interface SunshineCredentialState {
+  canRemember: boolean
+  hasSaved: boolean
+  profile?: SunshineConnectionProfile
+  message?: string
+}
+
 export interface SunshineRequest {
   action: SunshineAction
   appName: string
   runner: Runner
   connection: SunshineConnection
+  rememberPassword?: boolean
 }
 
 export type SunshineResult =

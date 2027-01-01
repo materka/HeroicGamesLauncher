@@ -49,7 +49,11 @@ linuxDescribe('local Sunshine HTTPS client', () => {
       const chunks: Buffer[] = []
       req.on('data', (chunk: Buffer) => chunks.push(chunk))
       req.on('end', () => {
-        if (req.method === 'POST') apps.push(JSON.parse(Buffer.concat(chunks).toString()))
+        if (req.method === 'POST') {
+          const { index, ...entry } = JSON.parse(Buffer.concat(chunks).toString())
+          if (Number.isInteger(index) && index >= 0) apps[index] = entry
+          else apps.push(entry)
+        }
         if (req.method === 'DELETE') apps.splice(Number(req.url?.split('/').pop()), 1)
         res.setHeader('content-type', 'application/json')
         res.end(JSON.stringify({ status: true, apps }))
@@ -71,6 +75,8 @@ linuxDescribe('local Sunshine HTTPS client', () => {
     expect(await client.list()).toEqual([])
     await client.add({ name: 'Test game', cmd: 'launcher' })
     expect(await client.list()).toEqual([{ name: 'Test game', cmd: 'launcher' }])
+    await client.update(0, { name: 'Test game', cmd: 'new-launcher' })
+    expect(await client.list()).toEqual([{ name: 'Test game', cmd: 'new-launcher' }])
     await client.remove(0)
     expect(await client.list()).toEqual([])
   })
